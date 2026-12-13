@@ -138,3 +138,31 @@ describe("activityTotals", () => {
     ]);
   });
 });
+
+import { parseCalendar } from "../src/trainerroad/ical";
+
+describe("parseCalendar", () => {
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT",
+    "UID:b",
+    "DTSTART;VALUE=DATE:20261215",
+    "SUMMARY:Baxter",
+    "DESCRIPTION:1:30 \\, TSS 82\\nSweet spot",
+    " intervals",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:a",
+    "DTSTART:20261214T030000Z",
+    "SUMMARY:Pettit",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+
+  it("reads all-day and timed events, unfolding and unescaping text", () => {
+    expect(parseCalendar(ics, "America/Denver")).toEqual([
+      { date: "2026-12-13", start: "2026-12-14T03:00:00.000Z", title: "Pettit", uid: "a", description: undefined },
+      { date: "2026-12-15", title: "Baxter", uid: "b", description: "1:30 , TSS 82\nSweet spotintervals" },
+    ]);
+  });
+});

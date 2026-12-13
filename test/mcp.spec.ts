@@ -144,8 +144,8 @@ describe("MCP server", () => {
 
   it("exposes one read-only tool per Personal API endpoint", async () => {
     const { tools } = await rpc<{ tools: Array<{ name: string; annotations: Record<string, boolean> }> }>("tools/list");
-    expect(tools).toHaveLength(26);
-    expect(tools.every((tool) => tool.name.startsWith("garmin_") && tool.annotations.readOnlyHint)).toBe(true);
+    expect(tools).toHaveLength(27);
+    expect(tools.every((tool) => /^(garmin|trainerroad)_/.test(tool.name) && tool.annotations.readOnlyHint)).toBe(true);
   });
 
   it("splits long ranges into Garmin's per-request windows", async () => {

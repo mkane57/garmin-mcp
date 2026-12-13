@@ -8,6 +8,7 @@ import { registerBodyTools } from "./tools/body";
 import { registerDailyTools } from "./tools/daily";
 import { registerProfileTools } from "./tools/profile";
 import { registerSleepTools } from "./tools/sleep";
+import { registerTrainerRoadTools } from "./tools/trainerroad";
 
 export const SERVER_INFO = { name: "garmin-mcp", title: "Garmin Connect", version: "0.1.0" } as const;
 
@@ -20,6 +21,7 @@ Today is ${weekday} ${date} (${timeZone}); today's data is partial until the day
 Choosing tools:
 - One day at a glance: garmin_get_daily_summary, then garmin_get_sleep and garmin_get_hrv for recovery.
 - Trends: garmin_get_daily_summaries, garmin_get_sleep_history, garmin_get_hrv_history, garmin_get_steps, garmin_get_stress, garmin_get_body_battery. Long ranges are split into the windows Garmin allows automatically. For months or a year, use period=week or period=month on the daily and sleep summaries and on garmin_get_weigh_ins, and groupBy on garmin_search_activities for distance or time totals; don't add up rows yourself.
+- Planned workouts: trainerroad_get_planned_workouts reads the user's TrainerRoad calendar (future rides); completed rides are Garmin activities.
 - Training: garmin_search_activities to find activities, garmin_get_activity for the summary and splits, garmin_get_activity_fit for laps and the second-by-second timeline.
 
 Units are metric unless noted: distance in metres, duration in seconds, speed in m/s, weight in kilograms. Timestamps are ISO 8601: fields ending in GMT are UTC; fields ending in Local are wall-clock time in the watch's time zone at that moment, which changes when the user travels. Bulky sample arrays are left out unless a tool's includeSamples/includeReadings/includeRecords option is set. The Personal API is read-only and has no training readiness, VO2 max, race predictions, devices, gear, courses or workout uploads; say so rather than estimating them. Fitness age (garmin_get_fitness_age) is the closest fitness indicator available.`;
@@ -39,6 +41,12 @@ export function createServer(env: Env): McpServer {
   registerActivityTools(ctx);
   registerBodyTools(ctx);
   registerProfileTools(ctx);
+  registerTrainerRoadTools({
+    server: ctx.server,
+    today: ctx.today,
+    timeZone,
+    calendarUrl: (env as { TRAINERROAD_CALENDAR_URL?: string }).TRAINERROAD_CALENDAR_URL,
+  });
   registerPrompts(ctx.server);
   return ctx.server;
 }
