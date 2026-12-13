@@ -31,6 +31,8 @@ export interface DecodedFitFile {
   timeInZone?: unknown[];
   devices?: unknown[];
   events?: unknown[];
+  /** Fields added by Connect IQ apps and data fields (e.g. Tymewear, Stryd), by name. */
+  appFields?: AppField[];
   recordCount: number;
   records?: RecordTable;
 }
@@ -52,6 +54,47 @@ export interface RecordTable {
 
 type Message = Record<string, unknown>;
 
+/** A field a Connect IQ app or data field wrote into the activity. */
+export interface AppField {
+  name: string;
+  units?: string;
+  /** Connect IQ application ID (UUID) of the app that wrote the field, when the file says. */
+  appId?: string;
+}
+
+/** Map of the decoder's developer field keys to the names and units declared in the file. */
+type AppFieldNames = Map<string, AppField>;
+
+function appFieldNames(messages: Record<string, unknown[] | undefined>): AppFieldNames {
+  const apps = new Map<unknown, string>();
+  for (const id of (messages.developerDataIdMesgs ?? []) as Message[]) {
+    const bytes = id.applicationId;
+    if (Array.isArray(bytes) && bytes.length === 16) {
+      const hex = bytes.map((b) => Number(b).toString(16).padStart(2, "0")).join("");
+      apps.set(id.developerDataIndex, `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`);
+    }
+  }
+  const names: AppFieldNames = new Map();
+  for (const field of (messages.fieldDescriptionMesgs ?? []) as Message[]) {
+    const name = typeof field.fieldName === "string" && field.fieldName.trim() ? field.fieldName.trim() : `field_${String(field.key)}`;
+    const units = typeof field.units === "string" && field.units.trim() ? field.units.trim() : undefined;
+    const appId = apps.get(field.developerDataIndex);
+    names.set(String(field.key), { name, ...(units && { units }), ...(appId && { appId }) });
+  }
+  return names;
+}
+
+/** Replace the decoder's numeric `developerFields` keys with the names the app declared. */
+function withAppFields(message: Message, names: AppFieldNames): Message {
+  const { developerFields, ...rest } = message;
+  if (!developerFields || typeof developerFields !== "object") return message;
+  const named: Message = {};
+  for (const [key, value] of Object.entries(developerFields as Message)) {
+    named[names.get(key)?.name ?? `field_${key}`] = value;
+  }
+  return { ...rest, appFields: named };
+}
+
 export function unzipActivity(bytes: Uint8Array): Array<{ name: string; data: Uint8Array }> {
   // Some activities are served as a bare FIT file rather than a ZIP archive.
   if (!isZip(bytes)) return [{ name: "activity.fit", data: bytes }];
@@ -65,7 +108,9 @@ export function decodeFit(fileName: string, data: Uint8Array, options: FitDecode
   }
 
   const { messages, errors } = new Decoder(stream).read({ includeUnknownData: false });
-  const all = <T extends object>(list: T[] | undefined) => list?.map((message) => withDegrees(message as Message));
+  const names = appFieldNames(messages as unknown as Record<string, unknown[] | undefined>);
+  const all = <T extends object>(list: T[] | undefined) =>
+    list?.map((message) => withAppFields(withDegrees(message as Message), names));
   const records = (all(messages.recordMesgs) ?? []) as Message[];
 
   return {
@@ -81,6 +126,7 @@ export function decodeFit(fileName: string, data: Uint8Array, options: FitDecode
     timeInZone: messages.timeInZoneMesgs,
     devices: uniqueDevices(messages.deviceInfoMesgs ?? []),
     events: messages.eventMesgs?.filter((event) => event.event !== "timer" || event.eventType !== "start"),
+    ...(names.size > 0 && { appFields: [...names.values()] }),
     recordCount: records.length,
     ...(options.includeRecords && { records: recordTable(downsample(records, options.maxRecords)) }),
   };
@@ -128,11 +174,17 @@ const RECORD_COLUMNS: Array<[string, (record: Message, start: number) => unknown
 
 function recordTable(records: Message[]): RecordTable {
   const start = seconds(records[0]?.timestamp) ?? 0;
-  const values = RECORD_COLUMNS.map(([, read]) => records.map((record) => read(record, start) ?? null));
+  // App fields (Connect IQ data fields such as Tymewear's breathing data) become extra columns.
+  const appNames = [...new Set(records.flatMap((record) => Object.keys((record.appFields as Message | undefined) ?? {})))];
+  const columns: Array<[string, (record: Message, start: number) => unknown]> = [
+    ...RECORD_COLUMNS,
+    ...appNames.map((name): [string, (record: Message) => unknown] => [name, (record) => (record.appFields as Message | undefined)?.[name]]),
+  ];
+  const values = columns.map(([, read]) => records.map((record) => read(record, start) ?? null));
   // Keep only the columns this activity actually recorded.
-  const used = RECORD_COLUMNS.map((_, index) => index).filter((index) => values[index]!.some((value) => value !== null));
+  const used = columns.map((_, index) => index).filter((index) => values[index]!.some((value) => value !== null));
   return {
-    columns: used.map((index) => RECORD_COLUMNS[index]![0]),
+    columns: used.map((index) => columns[index]![0]),
     rows: records.map((_, row) => used.map((index) => values[index]![row])),
   };
 }

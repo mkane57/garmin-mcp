@@ -330,6 +330,51 @@ describe("activity files", () => {
     expect(rows[0][columns.indexOf("lon")]).toBeCloseTo(2.2945, 4);
   });
 
+  it("names Connect IQ app fields (such as Tymewear breathing data) in laps and the timeline", async () => {
+    const start = new Date("2026-11-01T08:00:00Z");
+    const mesgNum = Profile.MesgNum as Record<
+      "FILE_ID" | "RECORD" | "LAP" | "SESSION" | "ACTIVITY" | "DEVELOPER_DATA_ID" | "FIELD_DESCRIPTION",
+      number
+    >;
+    const developerDataIdMesg = { applicationId: Array(16).fill(0xab), developerDataIndex: 0 };
+    const fieldDescriptionMesg = {
+      developerDataIndex: 0,
+      fieldDefinitionNumber: 0,
+      fitBaseTypeId: 136, // float32
+      fieldName: "tyme_breath_rate",
+      units: "brpm",
+    };
+    const encoder = new Encoder({ fieldDescriptions: { 0: { developerDataIdMesg, fieldDescriptionMesg } } });
+    const write = <T extends object>(num: number, mesg: T) => encoder.onMesg(num, mesg);
+    write(mesgNum.FILE_ID, { type: "activity", manufacturer: "development", product: 1, timeCreated: start });
+    write(mesgNum.DEVELOPER_DATA_ID, developerDataIdMesg);
+    write(mesgNum.FIELD_DESCRIPTION, fieldDescriptionMesg);
+    for (let second = 0; second < 10; second++) {
+      write(mesgNum.RECORD, {
+        timestamp: new Date(start.getTime() + second * 1000),
+        heartRate: 140,
+        distance: second * 3,
+        developerFields: { 0: 30 + second },
+      });
+    }
+    const totals = { startTime: start, totalElapsedTime: 10, totalTimerTime: 10, totalDistance: 30 };
+    write(mesgNum.LAP, { timestamp: new Date(start.getTime() + 10_000), ...totals, developerFields: { 0: 34.5 } });
+    write(mesgNum.SESSION, { timestamp: new Date(start.getTime() + 10_000), sport: "running", ...totals });
+    write(mesgNum.ACTIVITY, { timestamp: new Date(start.getTime() + 10_000), numSessions: 1, totalTimerTime: 10 });
+    garmin = mockGarmin(() => new Response(zipSync({ "9_ACTIVITY.fit": encoder.close() })));
+
+    const result = await callTool("garmin_get_activity_fit", { activityId: 9, includeRecords: true });
+    const decoded = JSON.parse(result.content.at(-1)!.text);
+
+    expect(decoded.appFields).toEqual([
+      { name: "tyme_breath_rate", units: "brpm", appId: "abababab-abab-abab-abab-abababababab" },
+    ]);
+    expect(decoded.laps[0].appFields).toEqual({ tyme_breath_rate: 34.5 });
+    const { columns, rows } = decoded.records;
+    expect(columns).toContain("tyme_breath_rate");
+    expect(rows.map((row: unknown[]) => row[columns.indexOf("tyme_breath_rate")])).toEqual([30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+  });
+
   it("explains archives without FIT data", async () => {
     garmin = mockGarmin(() => new Response(zipSync({ "activity.gpx": new TextEncoder().encode("<gpx/>") })));
     const result = await callTool("garmin_get_activity_fit", { activityId: 123 });
